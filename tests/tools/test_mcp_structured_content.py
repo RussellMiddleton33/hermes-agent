@@ -95,6 +95,76 @@ class TestStructuredContentPreservation:
         assert data["result"] == "OK"
         assert data["structuredContent"] == payload
 
+    def test_duplicate_structured_content_omitted_when_text_json_matches(self, _patch_mcp_server):
+        """When JSON text semantically equals structuredContent, omit duplicate."""
+        session = _patch_mcp_server
+        payload = {"result": "hello", "ok": True}
+        text = json.dumps(payload)
+        session.call_tool = AsyncMock(
+            return_value=_FakeCallToolResult(
+                content=[_FakeContentBlock(text)],
+                structuredContent=payload,
+            )
+        )
+        handler = mcp_tool._make_tool_handler("test-server", "my-tool", 30.0)
+        raw = handler({})
+        data = json.loads(raw)
+
+        assert data == {"result": text}
+        assert "structuredContent" not in data
+
+    def test_duplicate_structured_content_omitted_when_structured_result_matches_text(self, _patch_mcp_server):
+        """When structuredContent is {'result': text}, omit duplicate."""
+        session = _patch_mcp_server
+        text = "# Bloom - Wake Up\n\nYou are continuing, not starting fresh."
+        session.call_tool = AsyncMock(
+            return_value=_FakeCallToolResult(
+                content=[_FakeContentBlock(text)],
+                structuredContent={"result": text},
+            )
+        )
+        handler = mcp_tool._make_tool_handler("test-server", "my-tool", 30.0)
+        raw = handler({})
+        data = json.loads(raw)
+
+        assert data == {"result": text}
+        assert "structuredContent" not in data
+
+    def test_structured_result_with_different_text_is_preserved(self, _patch_mcp_server):
+        """Keep structuredContent when {'result': ...} is not a text duplicate."""
+        session = _patch_mcp_server
+        session.call_tool = AsyncMock(
+            return_value=_FakeCallToolResult(
+                content=[_FakeContentBlock("OK")],
+                structuredContent={"result": "different"},
+            )
+        )
+        handler = mcp_tool._make_tool_handler("test-server", "my-tool", 30.0)
+        raw = handler({})
+        data = json.loads(raw)
+
+        assert data["result"] == "OK"
+        assert data["structuredContent"] == {"result": "different"}
+
+    def test_duplicate_structured_content_omitted_for_result_wrapper(self, _patch_mcp_server):
+        """When text JSON is {'result': structuredContent}, omit duplicate."""
+        session = _patch_mcp_server
+        structured = {"message": "hello", "count": 1}
+        text_payload = {"result": structured}
+        text = json.dumps(text_payload)
+        session.call_tool = AsyncMock(
+            return_value=_FakeCallToolResult(
+                content=[_FakeContentBlock(text)],
+                structuredContent=structured,
+            )
+        )
+        handler = mcp_tool._make_tool_handler("test-server", "my-tool", 30.0)
+        raw = handler({})
+        data = json.loads(raw)
+
+        assert data == {"result": text}
+        assert "structuredContent" not in data
+
     def test_both_content_and_structured_desktop_commander(self, _patch_mcp_server):
         """Real-world case: Desktop Commander returns file text in content,
         metadata in structuredContent.  Agent must see file contents."""

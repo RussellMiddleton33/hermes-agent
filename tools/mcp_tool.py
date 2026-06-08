@@ -2592,6 +2592,42 @@ async def _connect_server(name: str, config: dict) -> MCPServerTask:
 # Handler / check-fn factories
 # ---------------------------------------------------------------------------
 
+def _structured_content_duplicates_text(text_result: str, structured: Any) -> bool:
+    """Return True when structuredContent is already represented in text.
+
+    Some MCP servers return model-facing text that is itself JSON and mirrors
+    ``structuredContent``. Emitting both preserves the spec but can double
+    large payloads in the model transcript. Keep this conservative: only omit
+    structuredContent when parsing the text proves exact semantic duplication.
+    Supplemental metadata must still be preserved.
+    """
+    if not text_result:
+        return False
+
+    if isinstance(structured, dict) and set(structured) == {"result"}:
+        if structured.get("result") == text_result:
+            return True
+
+    try:
+        parsed_text = json.loads(text_result)
+    except (TypeError, json.JSONDecodeError):
+        return False
+
+    if parsed_text == structured:
+        return True
+
+    if isinstance(parsed_text, dict):
+        if set(parsed_text) == {"result"} and parsed_text.get("result") == structured:
+            return True
+        if (
+            set(parsed_text) == {"result", "structuredContent"}
+            and parsed_text.get("structuredContent") == structured
+        ):
+            return True
+
+    return False
+
+
 def _make_tool_handler(server_name: str, tool_name: str, tool_timeout: float):
     """Return a sync handler that calls an MCP tool via the background loop.
 
@@ -2677,6 +2713,8 @@ def _make_tool_handler(server_name: str, tool_name: str, tool_timeout: float):
             structured = getattr(result, "structuredContent", None)
             if structured is not None:
                 if text_result:
+                    if _structured_content_duplicates_text(text_result, structured):
+                        return json.dumps({"result": text_result}, ensure_ascii=False)
                     return json.dumps({
                         "result": text_result,
                         "structuredContent": structured,
